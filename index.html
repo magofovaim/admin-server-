@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Painel de Licenças — Admin</title>
+<style>
+  :root{--bg:#ffffff;--card:#ffffff;--accent:#ff7a00;--muted:#666;--border:#e6e6e6;--danger:#cc3300}
+  body{margin:0;background:var(--bg);font-family:Inter,system-ui,Segoe UI,Roboto,Arial;color:#111;}
+  .wrap{max-width:1100px;margin:28px auto;padding:20px;}
+  header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+  h1{margin:0;font-size:20px;color:#111}
+  .top-actions{display:flex;gap:8px;align-items:center}
+  button{background:var(--accent);color:#fff;border:none;padding:8px 12px;border-radius:8px;cursor:pointer;font-weight:600}
+  button.ghost{background:transparent;color:var(--accent);border:1px solid var(--border)}
+  button.danger{background:var(--danger)}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px;box-shadow:0 6px 18px rgba(0,0,0,0.03)}
+  .controls{display:flex;gap:8px;flex-wrap:wrap}
+  input[type="text"], input[type="number"]{padding:10px;border:1px solid var(--border);border-radius:8px;min-width:160px}
+  .grid{display:grid;grid-template-columns:1fr 340px;gap:16px;margin-top:14px}
+  .list{max-height:520px;overflow:auto;border-radius:8px;border:1px solid var(--border)}
+  .list table{width:100%;border-collapse:collapse;font-size:13px}
+  .list th, .list td{padding:10px;border-bottom:1px solid #f3f3f3;text-align:left}
+  .list th{background:#fafafa;position:sticky;top:0;z-index:2}
+  .badge{padding:6px 8px;border-radius:999px;font-size:12px;color:#fff;display:inline-block}
+  .b-unused{background:#6aa84f}
+  .b-assigned{background:#0b7a46}
+  .b-blocked{background:#cc3300}
+  .search-row{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+  .small{font-size:13px;color:var(--muted)}
+  .admin-right{display:flex;flex-direction:column;gap:12px}
+  .muted{color:var(--muted)}
+  .footer{margin-top:18px;text-align:center;color:var(--muted);font-size:13px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr;}.admin-right{order:-1}}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Painel de Licenças — Admin</h1>
+      <div class="top-actions">
+        <button id="btnImportFile">Importar 1000 keys (do servidor)</button>
+        <button id="btnGenerate">Gerar keys</button>
+        <button class="ghost" id="btnRefresh">Atualizar</button>
+      </div>
+    </header>
+
+    <div class="card grid">
+      <!-- LEFT: Lista -->
+      <div>
+        <div class="search-row">
+          <input type="text" id="q" placeholder="Buscar por key ou device..." />
+          <select id="filter">
+            <option value="">Todos</option>
+            <option value="unused">Unused</option>
+            <option value="assigned">Assigned</option>
+            <option value="blocked">Blocked</option>
+          </select>
+          <input type="number" id="limit" placeholder="limite (ex:200)" style="width:110px" />
+          <button id="btnApply">Aplicar</button>
+          <div style="flex:1"></div>
+          <button id="btnExport" class="ghost">Exportar visíveis (.csv)</button>
+        </div>
+
+        <div class="list card" id="listWrap">
+          <table id="tbl">
+            <thead>
+              <tr><th style="width:48px">ID</th><th>Key</th><th style="width:120px">Status</th><th>Device</th><th style="width:140px">Criada em</th><th style="width:140px">Atribuída</th><th style="width:180px">Ações</th></tr>
+            </thead>
+            <tbody id="tbody">
+              <!-- preenchido via JS -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- RIGHT: Controles -->
+      <div class="admin-right">
+        <div class="card">
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="genCount" type="number" min="1" value="100" />
+            <button id="doGenerate">Gerar</button>
+          </div>
+          <div class="small muted" style="margin-top:8px">Gera N keys novas no servidor (admin token requerido).</div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="unblockKey" type="text" placeholder="Key para resetar (unblock)" />
+            <button id="doUnblock">Resetar</button>
+          </div>
+          <div class="small muted" style="margin-top:8px">Insira a key e clique Resetar para torná-la <strong>unused</strong>.</div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="blockKey" type="text" placeholder="Key para bloquear" />
+            <button id="doBlock" style="background:#cc3300">Bloquear</button>
+          </div>
+          <div class="small muted" style="margin-top:8px">Bloqueia a key (ajuda se quiser invalidar uma key manualmente).</div>
+        </div>
+
+        <div class="card">
+          <label class="small muted">Admin token (será solicitado por prompt em cada ação sensível)</label>
+          <div class="small">Dica: mantenha o token forte e em env var no servidor (<code>ADMIN_TOKEN</code>).</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">Painel de gerenciamento de keys — integrado ao seu backend Node + SQLite</div>
+  </div>
+
+<script>
+/*
+  CONFIG:
+  - Ajuste SERVER para o host/porta onde seu app.js roda (ex: https://meu-servidor.com)
+  - O painel exige que o servidor tenha os endpoints:
+      GET  /keys               (header x-admin-token)
+      POST /generate           body {count}  (header x-admin-token)
+      POST /unblock            body {key}    (header x-admin-token)
+      POST /import-from-file   (header x-admin-token)
+      POST /block              body {key}    (header x-admin-token)  <- opcional (veja instruções servidor)
+*/
+const SERVER = (location.protocol+'//'+location.host).replace(/\/$/,''); // por padrão aponta pro mesmo host; altere se necessário
+
+// helpers
+function askAdminToken(){ return prompt('ADMIN TOKEN (ação administrativa):',''); }
+function fmtDate(s){ if(!s) return '-'; try{ const d=new Date(s); return d.toLocaleString(); }catch(e){return s;} }
+
+// fetch wrapper for admin actions
+async function adminFetch(path, opts={}){
+  const token = askAdminToken();
+  if(!token) { alert('Token não fornecido'); return null; }
+  opts.headers = opts.headers || {};
+  opts.headers['x-admin-token'] = token;
+  try{
+    const res = await fetch(SERVER + path, opts);
+    const json = await res.json();
+    if(!res.ok){
+      alert('Erro: ' + (json.msg || JSON.stringify(json)));
+      return null;
+    }
+    return json;
+  }catch(err){
+    alert('Erro conectando ao servidor: '+err.message);
+    return null;
+  }
+}
+
+// load keys and render
+async function loadKeys(){
+  const params = new URLSearchParams();
+  const q = document.getElementById('q').value.trim();
+  const f = document.getElementById('filter').value;
+  const lim = document.getElementById('limit').value;
+  if(q) params.append('q', q);
+  if(f) params.append('status', f);
+  if(lim) params.append('limit', lim);
+
+  // call admin endpoint
+  const token = askAdminToken();
+  if(!token) return;
+  try{
+    const res = await fetch(SERVER + '/keys' + (params.toString() ? '?'+params.toString() : ''), {
+      method:'GET', headers: { 'x-admin-token': token }
+    });
+    if(!res.ok){
+      const j = await res.json().catch(()=>({}));
+      alert('Erro: ' + (j.msg || res.statusText));
+      return;
+    }
+    const data = await res.json();
+    renderTable(data.keys || []);
+  }catch(err){
+    alert('Erro: ' + err.message);
+  }
+}
+
+function renderTable(arr){
+  const tbody = document.getElementById('tbody');
+  tbody.innerHTML = '';
+  if(!arr.length){ tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:18px;color:#777">Nenhuma key</td></tr>'; return; }
+  for(const r of arr){
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${r.id ?? ''}</td>
+      <td style="font-family:monospace">${r.key_text}</td>
+      <td>${r.status === 'assigned' ? '<span class="badge b-assigned">assigned</span>' : r.status==='blocked' ? '<span class="badge b-blocked">blocked</span>' : '<span class="badge b-unused">unused</span>'}</td>
+      <td>${r.device_id ?? '-'}</td>
+      <td>${fmtDate(r.created_at)}</td>
+      <td>${fmtDate(r.assigned_at)}</td>
+      <td>
+        <button data-key="${r.key_text}" class="btn-block">Bloquear</button>
+        <button data-key="${r.key_text}" class="btn-unblock">Resetar</button>
+      </td>
+    `;
+    tbody.appendChild(tr);
+  }
+  // attach events
+  document.querySelectorAll('.btn-block').forEach(b => b.addEventListener('click', async e=>{
+    const k = e.currentTarget.dataset.key;
+    if(!confirm('Bloquear a key '+k+'?')) return;
+    const resp = await adminFetch('/block',{method:'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ key: k })});
+    if(resp) { alert('Bloqueada: '+(resp.ok? 'OK':'Erro')); document.getElementById('btnRefresh').click(); }
+  }));
+  document.querySelectorAll('.btn-unblock').forEach(b => b.addEventListener('click', async e=>{
+    const k = e.currentTarget.dataset.key;
+    if(!confirm('Resetar (unblock) a key '+k+'?')) return;
+    const resp = await adminFetch('/unblock',{method:'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ key: k })});
+    if(resp) { alert('Resetada.'); document.getElementById('btnRefresh').click(); }
+  }));
+}
+
+// actions
+document.getElementById('btnApply').addEventListener('click', loadKeys);
+document.getElementById('btnRefresh').addEventListener('click', loadKeys);
+document.getElementById('btnGenerate').addEventListener('click', async ()=>{
+  const n = parseInt(prompt('Quantas keys gerar? (ex:100)','100')) || 0;
+  if(n<=0) return;
+  const resp = await adminFetch('/generate',{method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ count: n })});
+  if(resp) { alert('Geradas: '+(resp.generatedCount || 0)); loadKeys(); }
+});
+document.getElementById('doGenerate').addEventListener('click', async ()=>{
+  const n = parseInt(document.getElementById('genCount').value) || 0;
+  if(n<=0) return alert('Informe um número válido');
+  const resp = await adminFetch('/generate',{method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ count: n })});
+  if(resp) { alert('Geradas: '+(resp.generatedCount || 0)); loadKeys(); }
+});
+document.getElementById('doUnblock').addEventListener('click', async ()=>{
+  const k = document.getElementById('unblockKey').value.trim();
+  if(!k) return alert('Informe a key');
+  if(!confirm('Resetar '+k+'?')) return;
+  const resp = await adminFetch('/unblock',{method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ key: k })});
+  if(resp) { alert('Resetada.'); loadKeys(); }
+});
+document.getElementById('doBlock').addEventListener('click', async ()=>{
+  const k = document.getElementById('blockKey').value.trim();
+  if(!k) return alert('Informe a key');
+  if(!confirm('Bloquear '+k+'?')) return;
+  const resp = await adminFetch('/block',{method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ key: k })});
+  if(resp) { alert('Bloqueada.'); loadKeys(); }
+});
+document.getElementById('btnImportFile').addEventListener('click', async ()=>{
+  if(!confirm('Importar 1000 keys do arquivo server?')) return;
+  const resp = await adminFetch('/import-from-file',{method:'POST'});
+  if(resp) { alert('Import result: ' + JSON.stringify(resp)); loadKeys(); }
+});
+document.getElementById('btnExport').addEventListener('click', ()=>{
+  // export visible rows
+  const rows = Array.from(document.querySelectorAll('#tbody tr')).map(tr=>{
+    const tds = tr.querySelectorAll('td');
+    if(!tds.length) return null;
+    return [tds[1].innerText.trim(), tds[2].innerText.trim(), tds[3].innerText.trim()];
+  }).filter(Boolean);
+  const csv = rows.map(r=> r.join(',') ).join('\\n');
+  const blob = new Blob([csv], {type:'text/csv'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'keys_export.csv'; a.click(); URL.revokeObjectURL(url);
+});
+
+// initial load
+// try to load automatically (will prompt token)
+setTimeout(()=>{ /* no auto */ }, 300);
+</script>
+</body>
+</html>
